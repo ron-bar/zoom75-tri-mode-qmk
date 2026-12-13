@@ -10,18 +10,30 @@ QMK + VIA for the Meletrix Zoom75 wireless PCB, with no loss of stock features.
 
 **[Download](https://github.com/ron-bar/zoom75-tri-mode-qmk/releases/latest)** · [Install](#install) · [Keys](#keys) · [Radio update](#radio-update)
 
+<br>
+
+![Bluetooth ×3](https://img.shields.io/badge/Bluetooth-%C3%973-0082FC?style=for-the-badge&logo=bluetooth&logoColor=white)
+![2.4G dongle](https://img.shields.io/badge/2.4G-dongle-6E40C9?style=for-the-badge)
+![VIA over 2.4G](https://img.shields.io/badge/VIA-USB_%2B_2.4G-F25C54?style=for-the-badge)
+![Per-key RGB](https://img.shields.io/badge/RGB-per--key-E36209?style=for-the-badge)
+![Deep sleep](https://img.shields.io/badge/sleep-stock_60_s-2EA043?style=for-the-badge)
+
+<table>
+<tr>
+<td align="center" width="33%"><b>Full wireless</b><br><sub>Bluetooth ×3 and the 2.4G dongle on a from-scratch radio driver</sub></td>
+<td align="center" width="33%"><b>Stock power saving</b><br><sub>MCU deep sleep, 60 s link timeout, instant wake</sub></td>
+<td align="center" width="33%"><b>Battery at a glance</b><br><sub>F-row gauge on Fn, Fn+B readout, native on Bluetooth</sub></td>
+</tr>
+<tr>
+<td align="center"><b>VIA everywhere</b><br><sub>remap, macros and lighting over USB or 2.4G</sub></td>
+<td align="center"><b>Per-key RGB</b><br><sub>new LED driver, flicker-free, every QMK effect</sub></td>
+<td align="center"><b>Nothing lost</b><br><sub>stock layout, Fn combos, pairing colours, radio updates</sub></td>
+</tr>
+</table>
+
+<sub>Not supported yet: the screen module and the LED test (Fn+/).</sub>
+
 </div>
-
-## Highlights
-
-- **Full wireless in QMK:** Bluetooth ×3 and the 2.4G dongle, running on a driver written from scratch for the Zoom75's radio module
-- **Stock power saving:** real MCU deep sleep and the stock 60 s link timeout, with instant wake on any key
-- **Battery:** level on the F-row while holding Fn, Fn+B types it, and Bluetooth hosts show it natively
-- **VIA over 2.4G:** remap, macros and lighting without plugging in
-- **Per-key RGB:** new driver for the stock LED chips, flicker-free, all QMK effects
-- **Nothing lost:** stock layout, Fn combos, Win/Mac mode, pairing colours and radio updates all work
-
-Not supported yet: the screen module and the LED test (Fn+/).
 
 ## Requirements
 
@@ -31,35 +43,19 @@ Not supported yet: the screen module and the LED test (Fn+/).
 
 ## Install
 
-1. Download the `.bin` from [Releases](https://github.com/ron-bar/zoom75-tri-mode-qmk/releases/latest).
+1. Download the `.bin` and `zoom75_tri_mode_via.json` from [Releases](https://github.com/ron-bar/zoom75-tri-mode-qmk/releases/latest).
 2. Enter the bootloader: **Fn+Esc**, or hold **Esc** while plugging in.
-   From stock, use "switch to DFU" in Meletrix's updater, or hold the reset button on the back.
-3. Flash with [QMK Toolbox](https://github.com/qmk/qmk_toolbox/releases) or dfu-util.
+   From stock, use "switch to DFU" in Meletrix's updater.
+3. Flash with [QMK Toolbox](https://github.com/qmk/qmk_toolbox/releases), or with dfu-util:
+   ```sh
+   dfu-util -a 0 -s 0x08000000:leave -D zoom75_tri_mode_qmk.bin
+   ```
+   On Windows, dfu-util needs the WinUSB driver for `2E3C:DF11` ([Zadig](https://zadig.akeo.ie/)). A `get_status` error at the end is harmless.
 4. Re-pair if needed (hold Fn+Z / X / C / V for 3 s).
 
-<details>
-<summary>dfu-util</summary>
+**VIA:** load the .json once (Settings → Show Design tab, then Design → Load draft definition). The wireless keys are under Custom.
 
-```sh
-dfu-util -a 0 -s 0x08000000:leave -D zoom75_tri_mode_qmk.bin
-```
-On Windows, first install the WinUSB driver for `2E3C:DF11` with [Zadig](https://zadig.akeo.ie/).
-A `get_status` error at the very end is harmless.
-</details>
-
-<details>
-<summary>VIA setup</summary>
-
-VIA doesn't have this board built in, so load `zoom75_tri_mode_via.json` (from the release) once:
-Settings → Show Design tab, then Design → Load draft definition.
-The wireless keys show up under Custom.
-</details>
-
-<details>
-<summary>Back to stock</summary>
-
-Enter the bootloader and flash Meletrix's stock firmware (`stock_kb_WQ206A1UBTG2_…`) the same way.
-</details>
+**Back to stock:** flash Meletrix's stock firmware (`stock_kb_WQ206A1UBTG2_…`) the same way.
 
 ## Keys
 
@@ -77,13 +73,9 @@ Stock layout and Fn combos. \* = not on stock.
 | Esc\* | bootloader | B\* | type battery + radio version |
 | R Shift+R | factory reset | R Shift+U | radio update mode |
 
-<details>
-<summary>What the LEDs mean</summary>
-
-- **Hold Fn:** battery on F1–F10 (10 % per key: green, yellow < 50 %, red < 20 %, pulsing while charging) and the current mode key.
-- **Pairing:** mode key blinks fast (BT1 green, BT2 blue, BT3 yellow, 2.4G white). Slow blink = reconnecting.
-- **Caps Lock** key white while on. **Esc** blinks red below 15 % battery.
-</details>
+**LEDs:** holding Fn shows the battery on F1–F10 (10 % per key; green, yellow < 50 %, red < 20 %; pulses while charging) and lights the current mode key.
+While pairing, the mode key blinks fast (BT1 green, BT2 blue, BT3 yellow, 2.4G white); a slow blink means it's reconnecting.
+Caps Lock lights white, and Esc blinks red below 15 % battery.
 
 ## Radio update
 

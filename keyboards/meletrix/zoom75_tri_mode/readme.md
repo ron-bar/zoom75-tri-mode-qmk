@@ -17,11 +17,10 @@ See the [build environment setup](https://docs.qmk.fm/#/getting_started_build_to
 
 ## Bootloader
 
-Enter the bootloader (AT32 DFU, USB `2E3C:DF11`) in 3 ways:
+Enter the bootloader (AT32 DFU, USB `2E3C:DF11`) in 2 ways:
 
 * **Bootmagic reset**: hold Esc while plugging in the cable
 * **Keycode in layout**: Fn+Esc (`QK_BOOT`)
-* **Physical reset button**: hold the button on the back of the PCB while plugging in the cable
 
 ## Code
 

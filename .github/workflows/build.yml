@@ -46,9 +46,7 @@ jobs:
           export QMK_HOME="$PWD"
           qmk compile -kb meletrix/zoom75_tri_mode -km default
           mkdir -p ../out
-          name=zoom75_tri_mode_qmk
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then name="${name}_${GITHUB_REF_NAME}"; fi
-          cp .build/meletrix_zoom75_tri_mode_default.bin "../out/${name}.bin"
+          cp .build/meletrix_zoom75_tri_mode_default.bin ../out/zoom75_tri_mode_qmk.bin
           cp ../zoom75/keyboards/meletrix/zoom75_tri_mode/keymaps/default/via.json ../out/zoom75_tri_mode_via.json
 
       - uses: actions/upload-artifact@v4
