@@ -33,7 +33,13 @@ The chosen mode is saved in EEPROM (the kb word).
 - **Boot:** wake the module, probe its baud rate (230400 down to 9600; if not 230400, `AT+UART=230400`), then configure it
   (`AUTOIDLE`, `BATCHARGE`, `IDLETIMES`, `VIDPID`, `EVENT`, `MODULETYPE`). If nothing answers, reset it with PC2 and try again; after 3 rounds give up.
 - **Connect:** `AT+KEYBOARD=<slot>` (BT 1-3, 2.4G 5), `AT+NAME=` when the slot changes (`Zoom75 BT1`..`BT3`), then `AT+CONN=3`,
-  or `AT+DISCOVER=2` to pair. Connected = `+EVENT:4`. A reconnect gets 3 tries of 8 s; pairing waits up to 65 s, and a failed pairing goes back to the old host.
+  or `AT+DISCOVER=2` to pair. Connected = `+EVENT:4`. A reconnect gets 3 tries of 8 s (3 s when the radio reports the attempt failed, `+EVENT:8`);
+  pairing waits up to 65 s, and a failed pairing goes back to the old host.
+- **2.4G and Bluetooth** are two separate radio firmwares. Asked for the other one, the radio answers `+OTA:02` and waits until it
+  is reset; the driver resets it 2 s later (stock's sequence has an `AT+RESET` + PC2 step there), then reconnects or resumes the
+  pairing. Switching between 2.4G and Bluetooth takes about 5 s; switching between BT1-3 doesn't need it.
+- **Bluetooth key range:** the radio's Bluetooth keyboard descriptor ends at usage 0x65, so F13-F24 and the international and
+  language keys don't reach a Bluetooth host (they work over USB and 2.4G). Stock uses the same radio firmware.
 - **Pacing:** the radio doesn't acknowledge HID frames and loses them when they come too close, so frames go out at least 4 ms apart on 2.4G
   (10 ms on Bluetooth). Longer bursts wait in a 24-frame queue instead of being dropped.
 - **Keys while not connected** are queued (24 frames, 5 s max age) and trigger a reconnect. If anything is dropped the current state is
@@ -48,7 +54,7 @@ The chosen mode is saved in EEPROM (the kb word).
 |---|---|---|
 | Typing | 144 MHz | connected |
 | 10 s idle on battery | deep sleep (LDO low-power, clocks off, unused pins analog) | still connected, so the first key after it is instant |
-| 60 s idle on battery | deep sleep | link dropped and radio parked, as stock; the next key restarts it and reconnects (~1 s) |
+| 60 s idle on battery | deep sleep | link dropped and radio parked, as stock; the next key restarts it and reconnects (~1 s on 2.4G, ~2 s on Bluetooth) |
 | USB mode or cable in | awake | parked in USB mode |
 
 - **Wake:** any key (each column has its own EXINT line), the knob (encoder A), and the ERTC wakeup timer (LICK, a 1 s tick while the

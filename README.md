@@ -92,7 +92,8 @@ For bug reports, attach the output of `python tools/zoom75.py log` (needs `pip i
 ## Known issues
 
 - Plugging in the cable restarts the keyboard (~1.5 s). The board pulls its reset line (it happens even in deep sleep, when no code runs), so firmware can't prevent it.
-- Bluetooth has had less testing than USB and 2.4G.
+- On Bluetooth, F13-F24 and the international/language keys don't reach the host: the radio's Bluetooth keyboard descriptor stops at the standard 101-key set (same radio firmware as stock). USB and 2.4G are fine.
+- Switching between 2.4G and Bluetooth takes about 5 s, because the radio restarts into its other firmware.
 
 ## Credits
 

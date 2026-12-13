@@ -216,6 +216,7 @@ typedef enum {
     TAG_CONN_QUERY,
     TAG_DEEPSLEEP,
     TAG_OTA,
+    TAG_NAME,
 } at_tag_t;
 
 typedef struct {
@@ -509,6 +510,7 @@ static uint32_t restart_window;
 static bool     uart_set_tried;
 static uint32_t boot_timer;
 static uint8_t  boot_failures;
+static uint32_t image_switch_at; // != 0: restart the radio then (see "+OTA:02")
 
 static void apply_mode(bool force);
 
@@ -517,7 +519,8 @@ static void probe_current(void) {
     at_push("AT", TAG_PROBE, 100, 3, 0);
 }
 
-static uint8_t named_slot; // slot the module's name was last set for (0 = unknown)
+static uint8_t named_slot;  // slot the module's name was last set for (0 = unknown)
+static uint8_t naming_slot; // AT+NAME in flight for this slot
 
 static void boot_reset_state(void) {
     named_slot = 0;
@@ -617,7 +620,9 @@ static void boot_task(void) {
             break;
         case BOOT_FAILED:
             // Module dead or unpowered. Retry a few times, slowly, then give up.
-            if (boot_failures < 3 && timer_elapsed32(boot_timer) > 5000) {
+            // The first retry comes quickly: after its firmware switch the radio
+            // sometimes ignores the first probe for a second or two.
+            if (boot_failures < 3 && timer_elapsed32(boot_timer) > (boot_failures <= 1 ? 1000U : 5000U)) {
                 module_reboot(true);
             }
             break;
@@ -640,12 +645,12 @@ static void module_connect(bool pair) {
     at_push(buf, TAG_NONE, 300, 3, 0);
     // The name lives in module flash: only rewrite it when the slot changes.
     if (named_slot != slot) {
-        named_slot = slot;
+        naming_slot = slot;
         if (slot == 5) {
-            at_push("AT+NAME=" WIRELESS_NAME_2G4, TAG_NONE, 300, 3, 0);
+            at_push("AT+NAME=" WIRELESS_NAME_2G4, TAG_NAME, 300, 3, 0);
         } else {
             snprintf(buf, sizeof(buf), "AT+NAME=" WIRELESS_NAME_BT "%d", slot);
-            at_push(buf, TAG_NONE, 300, 3, 0);
+            at_push(buf, TAG_NAME, 300, 3, 0);
         }
     }
     if (pair) {
@@ -711,6 +716,9 @@ static void link_task(void) {
 
 static void at_done(uint8_t tag, bool ok) {
     switch (tag) {
+        case TAG_NAME:
+            if (ok) named_slot = naming_slot;
+            break;
         case TAG_OTA:
             if (ok) {
                 // The radio now advertises as KEY_BOARD_MODULE_OTA for the
@@ -813,6 +821,14 @@ static void handle_event(uint32_t ev) {
         case 0x01: // disconnected
         case 0x08: // link lost
             if (link == WL_LINK_CONNECTED) link = WL_LINK_DISCONNECTED;
+            // During a reconnect this means the attempt failed. The radio often
+            // recovers by itself within ~0.3 s (+EVENT:0004); if not, retry after
+            // 3 s instead of waiting out the whole connect timeout. (After an abrupt
+            // radio reset Windows refuses it for ~9 s: 3 attempts still cover that.)
+            if (link == WL_LINK_RECONNECTING && ev == 0x08) {
+                uint32_t soon = timer_read32() + 3000;
+                if (!timer_expired32(soon, link_deadline)) link_deadline = soon;
+            }
             break;
         case 0x10: // connect / pair failed or timed out
             connect_failed();
@@ -855,7 +871,23 @@ void wl_on_line(char *line) {
         return;
     }
     if (strstr(line, "System is up")) {
+        image_switch_at = 0;
         module_restarted();
+        return;
+    }
+    if (strstr(line, "+OTA:02") && !ota_mode && !(at_busy && at_cur.tag == TAG_OTA)) {
+        // Measured 2026-12-14: asked to pair or connect Bluetooth while running its
+        // 2.4G firmware, the radio answers +OTA:02 and then waits (70+ s) until it is
+        // reset, after which it starts its Bluetooth firmware. Stock has a reset step
+        // (AT+RESET + PC2 pulse) at this point of its pairing sequence. Give it a moment
+        // to finish any flash write, then reset it; pairing resumes after the restart.
+        // It may have reported "connected" (event 4) from its old firmware just before:
+        // hold key frames until the real link is up.
+        wl_log("wl: radio switching firmware, restart in 2 s\n");
+        if (link == WL_LINK_CONNECTED) link = WL_LINK_RECONNECTING;
+        link_deadline   = timer_read32() + CONNECT_TIMEOUT_MS;
+        image_switch_at = timer_read32() + 2000;
+        if (!image_switch_at) image_switch_at = 1;
         return;
     }
     if ((p = strstr(line, "+EVENT:"))) {
@@ -1071,6 +1103,28 @@ static void usb_suspend_task(void) {
     }
 }
 
+#ifdef WIRELESS_DIAG
+/* Diag 0x1A: tap a key n times, gap ms per press/release (automated link tests).
+ * Runs from the main loop so it goes through the normal report path. */
+static uint16_t tap_left, tap_kc;
+static uint8_t  tap_gap;
+static bool     tap_down;
+static uint32_t tap_next;
+
+static void tap_task(void) {
+    if (!tap_left || !timer_expired32(timer_read32(), tap_next)) return;
+    if (tap_down) {
+        unregister_code16(tap_kc);
+        tap_down = false;
+        tap_left--;
+    } else {
+        register_code16(tap_kc);
+        tap_down = true;
+    }
+    tap_next = timer_read32() + tap_gap;
+}
+#endif
+
 static void selftest_task(void) {
     if (selftest != ST_RECONNECT) return;
     if (link == WL_LINK_CONNECTED) {
@@ -1222,9 +1276,9 @@ static void fill_status(uint8_t *data, uint8_t length) {
  *  0B "DFU"   jump to the bootloader (for flashing without Fn+Esc)
  *  0C n16 gap 2.4G burst test                   0D ms   frame gap override
  *  0E         RGB driver state (powered, frames, line IRQs)
- *  0F 1/0     idle-timeout self test on / abort (needs the 2.4G dongle)
+ *  0F 1/0     idle-timeout self test on / abort (last wireless mode, host in range)
  *  14 peek, 15 ERTC timer, 16 select mode, 17 radio update mode,
- *  18 fake battery level for the LEDs (tests)
+ *  18 fake battery level for the LEDs, 19 pair, 1A tap a key n times (tests)
  * Release builds keep 02 (log) and 0B (bootloader); the rest needs
  * WIRELESS_DIAG = yes (keymap rules.mk or qmk compile -e WIRELESS_DIAG=yes). */
 #define WL_VIA_CMD_DIAG 0xB8
@@ -1365,7 +1419,7 @@ static void diag(uint8_t *d, uint8_t length) {
             lpm_ertc_arm(arg[0]);
             break;
         case 0x0F: // idle-timeout self test (see selftest above); arg 0 aborts
-            if (arg[0] && cfg.last_wireless == WL_MODE_2G4 && module_ready) {
+            if (arg[0] && module_ready) {
                 selftest = ST_IDLE_RUN;
                 last_matrix_activity_trigger(); // count the idle time from now
                 wl_log("selftest: start (fake battery, link timeout %u ms)\n", WIRELESS_LINK_IDLE_MS);
@@ -1373,6 +1427,21 @@ static void diag(uint8_t *d, uint8_t length) {
                 d[2]     = arg[0] ? 0 : 1;
                 selftest = ST_OFF;
             }
+            break;
+        case 0x19: // pair arg[0] mode, as holding its key (automated tests)
+            wl_log("diag: pair %u\n", arg[0]);
+            if (arg[0] < WL_MODE_COUNT && mode_is_wireless((wl_mode_t)arg[0])) {
+                wl_pair((wl_mode_t)arg[0]);
+            } else {
+                d[2] = 0;
+            }
+            break;
+        case 0x1A: // tap: arg[0..1] keycode, arg[2..3] count, arg[4] ms per press/release
+            tap_kc   = arg[0] | arg[1] << 8;
+            tap_left = arg[2] | arg[3] << 8;
+            tap_gap  = arg[4];
+            tap_down = false;
+            tap_next = timer_read32();
             break;
         case 0x18: // LED battery view: arg[0] fake percent (0xFF = real), arg[1] 1 = look unplugged
             bat_fake_pct       = arg[0];
@@ -1473,6 +1542,11 @@ void bluetooth_task(void) {
         }
         return;
     }
+    if (image_switch_at && timer_expired32(timer_read32(), image_switch_at)) {
+        image_switch_at = 0;
+        boot_failures   = 0;
+        module_reboot(true);
+    }
     power_task();
     boot_task();
     at_task();
@@ -1480,6 +1554,9 @@ void bluetooth_task(void) {
     hid_task();
     hold_task();
     selftest_task();
+#ifdef WIRELESS_DIAG
+    tap_task();
+#endif
     usb_suspend_task();
     lpm_task();
 }
