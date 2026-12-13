@@ -12,14 +12,14 @@ QMK + VIA for the Meletrix Zoom75 wireless PCB, with no loss of stock features.
 
 <table>
 <tr>
-<td align="center" width="33%"><b>Full wireless</b><br><sub>Bluetooth ×3 and the 2.4G dongle on a from-scratch radio driver</sub></td>
-<td align="center" width="33%"><b>Stock power saving</b><br><sub>MCU deep sleep, 60 s link timeout, instant wake</sub></td>
-<td align="center" width="33%"><b>Battery at a glance</b><br><sub>F-row gauge on Fn, Fn+B readout, native on Bluetooth</sub></td>
+<td align="center" width="33%"><b>Full wireless</b><br><sub>Bluetooth ×3 and the 2.4G dongle</sub></td>
+<td align="center" width="33%"><b>Power saving</b><br><sub>sleeps when idle, any key wakes it</sub></td>
+<td align="center" width="33%"><b>Battery level</b><br><sub>check it on the keyboard or your PC</sub></td>
 </tr>
 <tr>
-<td align="center"><b>VIA everywhere</b><br><sub>remap, macros and lighting over USB or 2.4G</sub></td>
-<td align="center"><b>Per-key RGB</b><br><sub>new LED driver, flicker-free, every QMK effect</sub></td>
-<td align="center"><b>Nothing lost</b><br><sub>stock layout, Fn combos, pairing colours, radio updates</sub></td>
+<td align="center"><b>VIA</b><br><sub>remap and change lighting, even wirelessly</sub></td>
+<td align="center"><b>Per-key RGB</b><br><sub>all QMK lighting effects</sub></td>
+<td align="center"><b>Nothing lost</b><br><sub>stock layout and shortcuts kept</sub></td>
 </tr>
 </table>
 
