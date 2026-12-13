@@ -1,0 +1,64 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1" # weekly check against the latest QMK
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # QMK version the firmware is tested on. Releases are built from this.
+  QMK_REF: 261e936c14c7b732a2fd6c9bd2a5ac4f405a987f
+
+jobs:
+  build:
+    name: QMK ${{ matrix.qmk }}
+    runs-on: ubuntu-latest
+    container: ghcr.io/qmk/qmk_cli
+    strategy:
+      fail-fast: false
+      matrix:
+        qmk: [pinned, master]
+    continue-on-error: ${{ matrix.qmk == 'master' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zoom75
+
+      - name: Get QMK
+        run: |
+          git clone --filter=blob:none https://github.com/qmk/qmk_firmware.git
+          cd qmk_firmware
+          if [ "${{ matrix.qmk }}" = pinned ]; then git checkout --quiet "$QMK_REF"; fi
+          git submodule update --init --recursive --depth 1
+          echo "QMK at $(git rev-parse --short HEAD)"
+
+      - name: Build
+        run: |
+          cp -r zoom75/keyboards/meletrix/zoom75_tri_mode qmk_firmware/keyboards/meletrix/
+          cd qmk_firmware
+          export QMK_HOME="$PWD"
+          qmk compile -kb meletrix/zoom75_tri_mode -km default
+          mkdir -p ../out
+          name=zoom75_tri_mode_qmk
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then name="${name}_${GITHUB_REF_NAME}"; fi
+          cp .build/meletrix_zoom75_tri_mode_default.bin "../out/${name}.bin"
+          cp ../zoom75/keyboards/meletrix/zoom75_tri_mode/keymaps/default/via.json ../out/zoom75_tri_mode_via.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-qmk-${{ matrix.qmk }}
+          path: out/
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.qmk == 'pinned'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: true
