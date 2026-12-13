@@ -10,14 +10,6 @@ QMK + VIA for the Meletrix Zoom75 wireless PCB, with no loss of stock features.
 
 **[Download](https://github.com/ron-bar/zoom75-tri-mode-qmk/releases/latest)** · [Install](#install) · [Keys](#keys) · [Radio update](#radio-update)
 
-<br>
-
-![Bluetooth ×3](https://img.shields.io/badge/Bluetooth-%C3%973-0082FC?style=for-the-badge&logo=bluetooth&logoColor=white)
-![2.4G dongle](https://img.shields.io/badge/2.4G-dongle-6E40C9?style=for-the-badge)
-![VIA over 2.4G](https://img.shields.io/badge/VIA-USB_%2B_2.4G-F25C54?style=for-the-badge)
-![Per-key RGB](https://img.shields.io/badge/RGB-per--key-E36209?style=for-the-badge)
-![Deep sleep](https://img.shields.io/badge/sleep-stock_60_s-2EA043?style=for-the-badge)
-
 <table>
 <tr>
 <td align="center" width="33%"><b>Full wireless</b><br><sub>Bluetooth ×3 and the 2.4G dongle on a from-scratch radio driver</sub></td>
