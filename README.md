@@ -46,6 +46,7 @@ QMK + VIA for the Meletrix Zoom75 wireless PCB, with no loss of stock features.
 4. Re-pair if needed (hold Fn+Z / X / C / V for 3 s).
 
 **VIA:** load the .json once (Settings → Show Design tab, then Design → Load draft definition). The wireless keys are under Custom.
+To use VIA over the 2.4G dongle, also load `zoom75_tri_mode_via_dongle.json` and authorize "USB KEYBOARD" (the dongle). If the keyboard is asleep, press a key first.
 
 **Back to stock:** flash Meletrix's stock firmware (`stock_kb_WQ206A1UBTG2_…`) the same way.
 

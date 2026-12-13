@@ -48,6 +48,7 @@ jobs:
           mkdir -p ../out
           cp .build/meletrix_zoom75_tri_mode_default.bin ../out/zoom75_tri_mode_qmk.bin
           cp ../zoom75/keyboards/meletrix/zoom75_tri_mode/keymaps/default/via.json ../out/zoom75_tri_mode_via.json
+          cp ../zoom75/keyboards/meletrix/zoom75_tri_mode/keymaps/default/via_dongle.json ../out/zoom75_tri_mode_via_dongle.json
 
       - uses: actions/upload-artifact@v4
         with:

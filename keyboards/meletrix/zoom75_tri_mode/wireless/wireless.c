@@ -932,6 +932,10 @@ void wl_on_data(uint8_t *data, uint8_t len) {
     // Raw HID from the host via the 2.4G dongle (usage page FF60, 32 bytes): VIA etc.
 #ifdef RAW_ENABLE
     if (len == RAW_EPSIZE) {
+        // VIA over 2.4G counts as activity, like typing: while the configurator is
+        // in use the keyboard stays awake (it can't hear the radio in deep sleep)
+        // and the link timeout starts over.
+        last_matrix_activity_trigger();
         raw_from_wireless = true;
         raw_hid_receive(data, len);
         raw_from_wireless = false;
@@ -1099,7 +1103,13 @@ static void usb_suspend_task(void) {
         if (suspend_wakeup_condition() && (USB_DRIVER.status & USB_GETSTATUS_REMOTE_WAKEUP_ENABLED)) {
             usbWakeupHost(&USB_DRIVER);
         }
-        if (!gpio_read_pin(WIRELESS_VBUS_PIN)) break; // unplugged: fall back to wireless
+        if (!gpio_read_pin(WIRELESS_VBUS_PIN)) {
+            // Unplugged: fall back to wireless. No USB wakeup event comes in this
+            // case, so run QMK's wakeup here; otherwise RGB (and anything else that
+            // follows the suspend state) stays in its suspended, dark state.
+            suspend_wakeup_init();
+            break;
+        }
     }
 }
 
