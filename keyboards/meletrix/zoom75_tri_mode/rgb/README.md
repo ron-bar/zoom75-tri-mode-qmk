@@ -49,4 +49,4 @@ Drawn on top of the effect while RGB is on (`zoom75_tri_mode.c`):
 - Caps Lock on: Caps Lock key white.
 - Pairing: the mode key (Z/X/C = BT1-3 green/blue/yellow, V = 2.4G white) blinks fast; reconnecting: slowly.
 - Holding Fn: battery on F1-F10 (10 % per key; green, yellow below 50 %, red below 20 %; pulses while charging) and the active mode key.
-- On battery below 15 %: Esc blinks red.
+- On battery below 15 %: Esc blinks red, also while RGB is off.

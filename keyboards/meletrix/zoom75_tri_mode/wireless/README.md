@@ -63,5 +63,10 @@ The chosen mode is saved in EEPROM (the kb word).
 - **Status report** (raw HID command `0xB7`): `B7 'Z' '7' '5' ver pct mvL mvH flags pref active link modflags`, then the radio version from byte 16.
 
 ## Diagnostics
-Raw HID command `0xB8` (USB or 2.4G): read the in-RAM log, send raw AT commands, reset/wake pins, jump to the bootloader,
-RGB driver state, and an idle-timeout self test. `tools/zoom75.py` in the repo root reads the status and the log.
+Raw HID command `0xB8` (USB or 2.4G). Every build has the log read and the bootloader jump; `tools/zoom75.py`
+in the repo root uses them and the status report. The log is kept in RAM that survives a restart (not a power loss),
+so it still shows what happened before an unexpected reset.
+
+Development commands (raw AT commands, reset/wake pins, RGB driver state, faked battery level, idle-timeout self test)
+are left out of release builds. Add them with `WIRELESS_DIAG = yes` in a keymap's `rules.mk`, or
+`qmk compile -e WIRELESS_DIAG=yes ...`.

@@ -34,6 +34,10 @@ bool via_command_kb(uint8_t *data, uint8_t length) {
  * again. While the bus is active the host polls every 1 ms, so a report that
  * has not left after USB_STALL_RESTART_MS means the endpoint is wedged.
  */
+#ifdef RGB_MATRIX_ENABLE
+static void low_battery_rgb_off_task(void);
+#endif
+
 #ifndef USB_STALL_RESTART_MS
 #    define USB_STALL_RESTART_MS 1000
 #endif
@@ -54,12 +58,15 @@ void housekeeping_task_kb(void) {
         restart_usb_driver(&USB_DRIVER);
     }
 
+#ifdef RGB_MATRIX_ENABLE
+    low_battery_rgb_off_task();
+#endif
     housekeeping_task_user();
 }
 
 #ifdef RGB_MATRIX_ENABLE
 /*
- * Indicators on top of the current effect (only while RGB is on). Mode keys
+ * Indicators on top of the current effect (while RGB is on). Mode keys
  * and colours follow stock: Fn+Z / X / C = BT1 (green) / BT2 (blue) /
  * BT3 (yellow), Fn+V = 2.4G (white), Fn+Space = USB.
  *   - Caps Lock on: Caps Lock key white.
@@ -68,7 +75,8 @@ void housekeeping_task_kb(void) {
  *   - Holding Fn: battery on F1-F10 (10 % per key; green, yellow below 50 %,
  *     red below 20 %; pulses while charging), F11/F12 dark, and the active
  *     mode key lit in its colour.
- *   - On battery below 15 %: Esc blinks red.
+ *   - On battery below 15 %: Esc blinks red (also while RGB is off, see
+ *     low_battery_rgb_off_task()).
  */
 #define LAYER_FN 1
 
@@ -76,6 +84,11 @@ static void ind_set(uint8_t row, uint8_t col, uint8_t r, uint8_t g, uint8_t b, u
     uint8_t i = g_led_config.matrix_co[row][col];
     if (i == NO_LED) return;
     RGB_MATRIX_INDICATOR_SET_COLOR(i, r, g, b);
+}
+
+// On battery and below 15 %: Esc blinks red, with RGB on or off.
+static bool low_battery(void) {
+    return !wl_usb_present() && wl_battery_percent() < 15;
 }
 
 static uint8_t ind_level(void) {
@@ -136,9 +149,28 @@ bool rgb_matrix_indicators_advanced_kb(uint8_t led_min, uint8_t led_max) {
             ind_set(0, 11, 0, 0, 0, led_min, led_max);
             ind_set(0, 12, 0, 0, 0, led_min, led_max);
         }
-    } else if (pct < 15 && !wl_usb_present() && slow) {
+    } else if (low_battery() && slow) {
         ind_set(0, 0, v, 0, 0, led_min, led_max);
     }
     return false;
+}
+
+/* The same low-battery blink while RGB is off (Fn+\), when QMK runs no effects
+ * or indicators: Esc alone is drawn and flushed here. The LED driver powers its
+ * rail only while something is lit, so the dark half of the blink costs nothing. */
+static void low_battery_rgb_off_task(void) {
+    static bool     lit;
+    static uint32_t last_flush;
+    bool            want = !rgb_matrix_is_enabled() && low_battery() && ((timer_read32() / 600) & 1);
+    uint8_t         esc  = g_led_config.matrix_co[0][0];
+    if (esc == NO_LED) return;
+    if (want != lit) {
+        lit = want;
+        rgb_matrix_set_color(esc, want ? ind_level() : 0, 0, 0);
+    } else if (!lit || timer_elapsed32(last_flush) < 16) {
+        return; // while lit, refresh like the RGB task does (the chips need it)
+    }
+    last_flush = timer_read32();
+    rgb_matrix_update_pwm_buffers();
 }
 #endif

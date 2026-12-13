@@ -25,10 +25,14 @@
 #endif
 
 /* Log: to the QMK console (when debug is on) and to a RAM ring that survives
- * USB drops and holds the boot messages; read it with raw HID 0xB8/0x02. */
+ * USB drops and holds the boot messages; read it with raw HID 0xB8/0x02.
+ * The ring is in no-init RAM, so it also survives a reset (not a power loss):
+ * what happened just before an unexpected restart can be read afterwards. */
 #define LOG_RING 2048
-static char     log_ring[LOG_RING];
-static uint16_t log_head, log_tail; // write / read positions
+#define LOG_MAGIC 0x7A75104CU
+static __attribute__((section(".ram0"))) char     log_ring[LOG_RING];
+static __attribute__((section(".ram0"))) uint16_t log_head, log_tail; // write / read positions
+static __attribute__((section(".ram0"))) uint32_t log_magic;
 static bool     park_disconnected; // module_park() for idle / WL_OFF: the next key reconnects
 static bool     diag_hold;          // diagnostics: the PC drives the module, the driver stands still
 static bool     ota_mode;           // radio in its BLE firmware-update mode: the driver stands still
@@ -48,6 +52,10 @@ static uint32_t selftest_t;
 #define SELFTEST_WAKE_MS 30000
 
 static void log_put(const char *str) {
+    if (log_magic != LOG_MAGIC || log_head >= LOG_RING || log_tail >= LOG_RING) {
+        log_magic = LOG_MAGIC; // after power-up the no-init RAM holds junk
+        log_head = log_tail = 0;
+    }
     for (; *str; str++) {
         log_ring[log_head] = *str;
         log_head           = (log_head + 1) % LOG_RING;
@@ -133,6 +141,12 @@ static uint8_t  host_leds;
 static uint8_t  bat_pct = 0xFF;
 static uint16_t bat_mv;
 static uint8_t  bat_flags;
+#ifdef WIRELESS_DIAG
+// Diag 0x18: fake the battery level and cable state the LEDs see (tests).
+static uint8_t bat_fake_pct = 0xFF;
+static bool    bat_fake_unplugged;
+#endif
+
 static char     module_version[24];
 static uint8_t  reset_cause; // CRM_CTRLSTS[31:24] at power-up
 
@@ -1208,7 +1222,11 @@ static void fill_status(uint8_t *data, uint8_t length) {
  *  0B "DFU"   jump to the bootloader (for flashing without Fn+Esc)
  *  0C n16 gap 2.4G burst test                   0D ms   frame gap override
  *  0E         RGB driver state (powered, frames, line IRQs)
- *  0F 1/0     idle-timeout self test on / abort (needs the 2.4G dongle) */
+ *  0F 1/0     idle-timeout self test on / abort (needs the 2.4G dongle)
+ *  14 peek, 15 ERTC timer, 16 select mode, 17 radio update mode,
+ *  18 fake battery level for the LEDs (tests)
+ * Release builds keep 02 (log) and 0B (bootloader); the rest needs
+ * WIRELESS_DIAG = yes (keymap rules.mk or qmk compile -e WIRELESS_DIAG=yes). */
 #define WL_VIA_CMD_DIAG 0xB8
 
 static void diag(uint8_t *d, uint8_t length) {
@@ -1219,15 +1237,6 @@ static void diag(uint8_t *d, uint8_t length) {
     d[2] = 1; // ok
 
     switch (sub) {
-        case 0x01: { // raw text to the module
-            char text[31];
-            memcpy(text, arg, sizeof(text) - 1);
-            text[sizeof(text) - 1] = 0;
-            wl_log("diag> %s\n", text);
-            md_write_str(text);
-            md_write_str("\r\n");
-            break;
-        }
         case 0x02: { // read log
             uint8_t n = 0;
             while (log_tail != log_head && 3 + n < length) {
@@ -1235,6 +1244,24 @@ static void diag(uint8_t *d, uint8_t length) {
                 log_tail   = (log_tail + 1) % LOG_RING;
             }
             d[2] = n;
+            break;
+        }
+        case 0x0B: // jump to the DFU bootloader (needs [2..4] = "DFU" to avoid accidents)
+            if (arg[0] == 'D' && arg[1] == 'F' && arg[2] == 'U') {
+                bootloader_jump_pending = true;
+            } else {
+                d[2] = 0;
+            }
+            break;
+#ifdef WIRELESS_DIAG
+        // Development commands: not in release builds (see post_rules.mk).
+        case 0x01: { // raw text to the module
+            char text[31];
+            memcpy(text, arg, sizeof(text) - 1);
+            text[sizeof(text) - 1] = 0;
+            wl_log("diag> %s\n", text);
+            md_write_str(text);
+            md_write_str("\r\n");
             break;
         }
         case 0x03:
@@ -1276,13 +1303,6 @@ static void diag(uint8_t *d, uint8_t length) {
         case 0x0A:
             palSetLineMode(WIRELESS_TX_PIN, PAL_MODE_ALTERNATE_PUSHPULL);
             wl_log("diag: PA2=uart\n");
-            break;
-        case 0x0B: // jump to the DFU bootloader (needs [2..4] = "DFU" to avoid accidents)
-            if (arg[0] == 'D' && arg[1] == 'F' && arg[2] == 'U') {
-                bootloader_jump_pending = true;
-            } else {
-                d[2] = 0;
-            }
             break;
         case 0x0C: { // burst test: n numbered raw frames (2.4G -> dongle FF60) arg[2] ms apart
             uint16_t n   = arg[0] | arg[1] << 8;
@@ -1354,10 +1374,16 @@ static void diag(uint8_t *d, uint8_t length) {
                 selftest = ST_OFF;
             }
             break;
+        case 0x18: // LED battery view: arg[0] fake percent (0xFF = real), arg[1] 1 = look unplugged
+            bat_fake_pct       = arg[0];
+            bat_fake_unplugged = arg[1];
+            wl_log("diag: fake battery %u, unplugged %u\n", arg[0], arg[1]);
+            break;
         case 0x0D: // set the frame gap (ms)
             hid_gap_ms = arg[0];
             wl_log("diag: frame gap %u ms\n", hid_gap_ms);
             break;
+#endif
         default:
             d[2] = 0;
             break;
@@ -1420,6 +1446,7 @@ void bluetooth_init(void) {
     wait_us(50);
     vbus     = gpio_read_pin(WIRELESS_VBUS_PIN);
     charging = !gpio_read_pin(WIRELESS_CHARGE_PIN);
+    wl_log("wl: at boot vbus %d, charging %d\n", vbus, charging);
 
     cfg_load();
     active = WL_MODE_USB;
@@ -1538,12 +1565,18 @@ bool wl_wireless_active(void) {
     return mode_is_wireless(active);
 }
 bool wl_usb_present(void) {
+#ifdef WIRELESS_DIAG
+    if (bat_fake_unplugged) return false;
+#endif
     return vbus;
 }
 bool wl_charging(void) {
     return charging;
 }
 uint8_t wl_battery_percent(void) {
+#ifdef WIRELESS_DIAG
+    if (bat_fake_pct <= 100) return bat_fake_pct;
+#endif
     return bat_pct;
 }
 uint16_t wl_battery_mv(void) {
