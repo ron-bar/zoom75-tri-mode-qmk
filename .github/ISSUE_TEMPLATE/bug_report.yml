@@ -1,0 +1,49 @@
+name: Bug report
+description: Something doesn't work, or works worse than stock
+labels: [bug]
+body:
+  - type: input
+    id: status
+    attributes:
+      label: Fn+B output
+      description: Open a text box and press Fn+B. The keyboard types its mode, battery and radio version.
+      placeholder: "2.4G 87% 4.01V radio V2.0.3"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Firmware
+      description: Release tag, or the commit if you built it yourself.
+      placeholder: v0.9.0
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Connection
+      multiple: true
+      options:
+        - USB
+        - 2.4G
+        - Bluetooth
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      placeholder: Windows 11 / macOS 15 / Linux / iOS / Android
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what happened instead. How often does it happen?
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Output of `python tools/zoom75.py log` (needs `pip install hid`), run right after the problem.
+        It works over the cable or the 2.4G dongle, and keeps its contents through a restart of the keyboard (not a power loss).
+      render: text

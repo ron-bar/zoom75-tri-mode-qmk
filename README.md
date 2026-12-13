@@ -23,7 +23,7 @@ QMK + VIA for the Meletrix Zoom75 wireless PCB, with no loss of stock features.
 </tr>
 </table>
 
-<sub>Not supported yet: the screen module and the LED test (Fn+/).</sub>
+<sub>Not supported yet: the screen module.</sub>
 
 </div>
 
