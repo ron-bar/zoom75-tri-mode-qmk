@@ -91,7 +91,7 @@ For bug reports, attach the output of `python tools/zoom75.py log` (needs `pip i
 
 ## Known issues
 
-- Plugging in the cable resets the keyboard (~1.5 s).
+- Plugging in the cable restarts the keyboard (~1.5 s). The board pulls its reset line (it happens even in deep sleep, when no code runs), so firmware can't prevent it.
 - Bluetooth has had less testing than USB and 2.4G.
 
 ## Credits

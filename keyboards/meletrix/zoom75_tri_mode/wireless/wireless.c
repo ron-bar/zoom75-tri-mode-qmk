@@ -28,7 +28,7 @@
  * USB drops and holds the boot messages; read it with raw HID 0xB8/0x02.
  * The ring is in no-init RAM, so it also survives a reset (not a power loss):
  * what happened just before an unexpected restart can be read afterwards. */
-#define LOG_RING 2048
+#define LOG_RING 4096
 #define LOG_MAGIC 0x7A75104CU
 static __attribute__((section(".ram0"))) char     log_ring[LOG_RING];
 static __attribute__((section(".ram0"))) uint16_t log_head, log_tail; // write / read positions
