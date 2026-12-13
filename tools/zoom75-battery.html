@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zoom75 battery</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --ink: #1d1d1f; --muted: #6e6e73; --line: #e3e3e0;
+    --ok: #2f9e44; --warn: #e8a317; --low: #d9480f; --accent: #3b5bdb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141416; --card: #1d1d20; --ink: #f2f2f2; --muted: #9a9aa0; --line: #2c2c31; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: var(--bg); color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .card {
+    width: min(420px, 92vw); background: var(--card); border: 1px solid var(--line);
+    border-radius: 16px; padding: 28px 28px 22px;
+  }
+  h1 { margin: 0 0 2px; font-size: 15px; font-weight: 600; letter-spacing: .01em; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 22px; }
+  .pct { font-size: 64px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; }
+  .pct small { font-size: 24px; font-weight: 500; color: var(--muted); margin-left: 2px; }
+  .bar { height: 10px; border-radius: 6px; background: var(--line); margin: 16px 0 18px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0; border-radius: 6px; background: var(--ok); transition: width .4s, background .4s; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0 0 20px; font-size: 14px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 8px; }
+  button {
+    flex: 1; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line);
+    background: transparent; color: var(--ink); font: inherit; cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .note { color: var(--muted); font-size: 12.5px; margin-top: 16px; }
+  .msg { min-height: 20px; font-size: 13px; color: var(--muted); margin-top: 12px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Zoom75 battery</h1>
+  <div class="sub" id="via">Not connected</div>
+
+  <div class="pct" id="pct">--<small>%</small></div>
+  <div class="bar"><div id="fill"></div></div>
+
+  <dl>
+    <dt>Voltage</dt><dd id="mv">-</dd>
+    <dt>Power</dt><dd id="power">-</dd>
+    <dt>Mode</dt><dd id="mode">-</dd>
+    <dt>Link</dt><dd id="link">-</dd>
+    <dt>Updated</dt><dd id="when">-</dd>
+  </dl>
+
+  <div class="row">
+    <button class="primary" id="connect">Connect</button>
+    <button id="ask" disabled>Ask now</button>
+  </div>
+  <div class="msg" id="msg"></div>
+
+  <p class="note">
+    Pick the keyboard (USB cable) or the 2.4G dongle. Over 2.4G the keyboard sends its status
+    on its own: when the level changes, else every few minutes while you type. A sleeping keyboard
+    answers "Ask now" after the next key press. Over Bluetooth, Windows shows the battery in
+    Settings &gt; Bluetooth &amp; devices.
+  </p>
+</div>
+
+<script>
+const FILTERS = [
+  { vendorId: 0x1EA7, productId: 0xCED3, usagePage: 0xFF60, usage: 0x61 }, // keyboard over USB
+  { vendorId: 0x6D66, productId: 0x8888, usagePage: 0xFF60 },              // 2.4G dongle
+];
+const MODES = ["USB", "BT1", "BT2", "BT3", "2.4G"];
+const LINKS = ["off (USB)", "starting", "disconnected", "reconnecting", "pairing", "connected", "module not responding"];
+const CMD = 0xB7;
+
+const $ = id => document.getElementById(id);
+let dev = null, lastSeen = 0, askTimer = null;
+
+function isUs(d) { return d.collections.some(c => c.usagePage === 0xFF60); }
+
+function show(r) {
+  const pct = r[5], mv = r[6] | (r[7] << 8), fl = r[8];
+  $("pct").innerHTML = (pct <= 100 ? pct : "--") + "<small>%</small>";
+  const fill = $("fill");
+  fill.style.width = (pct <= 100 ? pct : 0) + "%";
+  fill.style.background = pct <= 15 ? "var(--low)" : pct <= 35 ? "var(--warn)" : "var(--ok)";
+  $("mv").textContent = mv ? (mv / 1000).toFixed(2) + " V" : "-";
+  $("power").textContent = (fl & 2) ? "charging" : (fl & 1) ? "USB, not charging (full?)" : "battery";
+  const pref = MODES[r[9]] ?? "?", act = MODES[r[10]] ?? "?";
+  $("mode").textContent = pref === act ? act : `${act} (picked ${pref}, no cable)`;
+  $("link").textContent = LINKS[r[11]] ?? "?";
+  lastSeen = Date.now();
+  tick();
+  clearTimeout(askTimer);
+  $("msg").textContent = "";
+}
+
+function tick() {
+  if (!lastSeen) return;
+  const s = Math.round((Date.now() - lastSeen) / 1000);
+  $("when").textContent = s < 5 ? "just now" : s < 120 ? s + " s ago" : Math.round(s / 60) + " min ago";
+}
+setInterval(tick, 5000);
+
+async function use(d) {
+  if (!d) return;
+  if (!d.opened) await d.open();
+  dev = d;
+  $("via").textContent = d.productId === 0x8888 ? "Via 2.4G dongle" : "Via USB cable";
+  $("ask").disabled = false;
+  $("connect").textContent = "Switch device";
+  d.addEventListener("inputreport", e => {
+    const r = new Uint8Array(e.data.buffer);
+    if (r[0] === CMD && r[1] === 0x5A && r[2] === 0x37 && r[3] === 0x35) show(r);
+  });
+  ask();
+}
+
+async function ask() {
+  if (!dev) return;
+  const out = new Uint8Array(32);
+  out[0] = CMD;
+  try {
+    await dev.sendReport(0, out);
+    clearTimeout(askTimer);
+    askTimer = setTimeout(() => {
+      $("msg").textContent = "No answer yet. The keyboard may be asleep: press any key.";
+    }, 2500);
+  } catch (err) {
+    $("msg").textContent = "Send failed: " + err.message;
+  }
+}
+
+$("connect").onclick = async () => {
+  if (!("hid" in navigator)) { $("msg").textContent = "Needs Chrome or Edge (WebHID)."; return; }
+  try {
+    const [d] = await navigator.hid.requestDevice({ filters: FILTERS });
+    await use(d);
+  } catch (err) {
+    $("msg").textContent = err.message;
+  }
+};
+$("ask").onclick = ask;
+
+if ("hid" in navigator) {
+  navigator.hid.getDevices().then(ds => use(ds.find(isUs)));
+  navigator.hid.addEventListener("disconnect", e => {
+    if (e.device === dev) { dev = null; $("via").textContent = "Disconnected"; $("ask").disabled = true; }
+  });
+  navigator.hid.addEventListener("connect", e => { if (!dev && isUs(e.device)) use(e.device); });
+} else {
+  $("msg").textContent = "Open this page in Chrome or Edge (WebHID).";
+}
+</script>
+</body>
+</html>
