@@ -99,6 +99,8 @@ For bug reports, attach the output of `python tools/zoom75.py log` (needs `pip i
 - Plugging in the cable restarts the keyboard (~1.5 s). The board pulls its reset line (it happens even in deep sleep, when no code runs), so firmware can't prevent it.
 - On Bluetooth, F13-F24 and the international/language keys don't reach the host: the radio's Bluetooth keyboard descriptor stops at the standard 101-key set (same radio firmware as stock). USB and 2.4G are fine.
 - Switching between 2.4G and Bluetooth takes about 5 s, because the radio restarts into its other firmware.
+- After a minute without typing (on battery) the radio sleeps, like stock. The first key wakes it: what you type in the next ~1.3 s is held and appears at once when the link is back.
+- Right after pairing a new Bluetooth host, the very first key can go missing while Windows is still setting up the device.
 
 ## Credits
 

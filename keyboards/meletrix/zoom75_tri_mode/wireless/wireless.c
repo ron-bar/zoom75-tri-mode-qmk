@@ -183,6 +183,9 @@ static bool raw_from_wireless; // VIA request arrived over 2.4G: reply the same 
 // (~0.5 s). Commands sent before then are lost.
 #define BOOT_UP_MS 2000
 #define UP_TO_READY_MS 300
+// Config commands at boot. The radio answers in ~3 ms, but drops a command sent just
+// as it reconnects by itself (~15 ms after +EVENT:0020): retry soon.
+#define CFG_TIMEOUT_MS 100
 #define CONNECT_TIMEOUT_MS 8000
 #define PAIR_TIMEOUT_MS 65000
 #define CONNECT_ATTEMPTS 3
@@ -228,6 +231,7 @@ typedef enum {
     TAG_DEEPSLEEP,
     TAG_OTA,
     TAG_NAME,
+    TAG_POWER, // AUTOIDLE / BATCHARGE: the radio is busy until it answers (see hid_task())
 } at_tag_t;
 
 typedef struct {
@@ -276,6 +280,8 @@ static bool at_push(const char *cmd, uint8_t tag, uint16_t timeout_ms, uint8_t t
     atq_count++;
     return true;
 }
+
+static bool frames_waiting(void); // key frames queued (defined with the queue)
 
 static void at_clear(void) {
     atq_count   = 0;
@@ -326,6 +332,12 @@ static void at_task(void) {
     }
     if (!timer_expired32(now, wake_settle_until)) return;
 
+    // Key frames first. A command between the frames of a burst (the queue
+    // draining after a reconnect) cost keys: power config there (AUTOIDLE,
+    // BATCHARGE) lost ~11 of 30 (firstkeytest --sleep --burst=30), and the radio
+    // ignored the command. The queue drains in well under 0.5 s.
+    if (link == WL_LINK_CONNECTED && !link_verify && frames_waiting()) return;
+
     at_cmd_t *next = &atq[atq_head];
     if (next->delay_ms) {
         if (!at_delaying) {
@@ -366,7 +378,11 @@ typedef struct {
 static void frame_send(const frame_t *f);
 
 
-#define HIDQ_LEN 24
+// Frames wait here while the link is down. A key press after the 60 s idle park
+// restarts the radio (~1.5 s); a fast typist (130 wpm, ~11 keys/s, 2+ frames per
+// key) fills ~35 frames meanwhile. 128 frames (5.6 KB) hold ~50 keys; older than
+// FRAME_MAX_AGE_MS they are dropped anyway.
+#define HIDQ_LEN 128
 
 static frame_t hidq[HIDQ_LEN];
 static uint8_t hidq_head, hidq_count;
@@ -377,6 +393,10 @@ static frame_t last_kb, last_consumer, last_system, last_mouse;
 
 static void kick_link(void);
 static void push_status(bool changed);
+
+static bool frames_waiting(void) {
+    return hidq_count != 0;
+}
 
 static void hidq_clear(void) {
     hidq_count = 0;
@@ -475,6 +495,9 @@ static void hid_task(void) {
     }
 
     if (!timer_expired32(now, hid_next)) return;
+    // Changing its power mode keeps the radio busy (~80 ms instead of ~3 ms to
+    // answer) and a frame sent meanwhile was lost: wait for the answer.
+    if (at_busy && at_cur.tag == TAG_POWER) return;
 
     while (hidq_count) {
         frame_t *f = &hidq[hidq_head];
@@ -522,6 +545,23 @@ static bool     uart_set_tried;
 static uint32_t boot_timer;
 static uint8_t  boot_failures;
 static uint32_t image_switch_at; // != 0: restart the radio then (see "+OTA:02")
+
+/* The radio runs one firmware for 2.4G and another for Bluetooth. Connecting a slot
+ * of the other kind makes it announce +OTA:02 and switch at the next reset. Measured
+ * 2026-12-14 (tools/diag/switchtest.py, BT1 paired): about 1 in 4 times it answers
+ * OK but keeps its 2.4G firmware and reconnects to the dongle, and that +EVENT:0004
+ * was taken as "BT1 connected": keys went to the wrong host until the next mode
+ * change. So while a switch is due, "connected" only counts after the restart; if
+ * the old firmware reconnects and no switch starts, reset the radio (a reset is
+ * what makes it switch), at most SWITCH_RESETS times per mode change. */
+enum { FAMILY_UNKNOWN, FAMILY_2G4, FAMILY_BT };
+static uint8_t  radio_family;    // firmware the radio runs (as far as we know)
+static bool     switch_pending;  // connecting a slot of the other family
+static bool     switch_started;  // +OTA:02 seen: the reset that follows switches it
+static uint32_t switch_check_at; // != 0: old firmware reported connected; reset if still no switch then
+static uint8_t  switch_resets;
+#define SWITCH_RESETS 2
+#define SWITCH_WAIT_MS 3000 // +OTA:02 comes ~1 s after AT+CONN=3, sometimes after a stale +EVENT:0004
 
 static void apply_mode(bool force);
 
@@ -572,7 +612,8 @@ static void module_reboot(bool hard) {
 static void module_restarted(void) {
     if (ota_mode) {
         wl_log("wl: radio restarted, update mode over\n");
-        ota_mode = false;
+        ota_mode          = false;
+        module_version[0] = 0; // it may have been updated: ask again
     }
     if (boot == BOOT_DONE) {
         if (timer_elapsed32(restart_window) > 30000) {
@@ -600,23 +641,26 @@ static void module_restarted(void) {
 static void push_power_config(void) {
     char buf[40];
     // Module idles itself on battery only (stock: DISABLE when USB or charging).
-    at_push((vbus || charging) ? "AT+AUTOIDLE=DISABLE" : "AT+AUTOIDLE=ENABLE", TAG_NONE, 300, 3, 0);
+    at_push((vbus || charging) ? "AT+AUTOIDLE=DISABLE" : "AT+AUTOIDLE=ENABLE", TAG_POWER, CFG_TIMEOUT_MS, 3, 0);
     snprintf(buf, sizeof(buf), "AT+BATCHARGE=%d", (charging ? 2 : 0) | (vbus ? 1 : 0));
-    at_push(buf, TAG_NONE, 300, 3, 0);
+    at_push(buf, TAG_POWER, CFG_TIMEOUT_MS, 3, 0);
     power_dirty = false;
 }
 
 static void start_config(void) {
     char buf[40];
     boot = BOOT_CONFIG;
-    at_push("AT+VERSION?", TAG_VERSION, 300, 2, 0);
+    // This runs on every radio restart, including the one a key press after the
+    // idle park causes, so it is on the first key's path: keep it short. The
+    // version only changes with a radio update (cleared then, see module_restarted()).
+    if (!module_version[0]) at_push("AT+VERSION?", TAG_VERSION, CFG_TIMEOUT_MS, 3, 0);
     push_power_config();
     snprintf(buf, sizeof(buf), "AT+IDLETIMES=%d", WIRELESS_MODULE_IDLE_S);
-    at_push(buf, TAG_NONE, 300, 3, 0);
-    at_push("AT+VIDPID=" WIRELESS_VIDPID, TAG_NONE, 300, 3, 0);
-    at_push("AT+EVENT=00FF", TAG_NONE, 300, 3, 0);
-    at_push("AT+AUTOEVENT=ENABLE", TAG_NONE, 150, 1, 0); // the module never answers this one
-    at_push("AT+MODULETYPE=09", TAG_CONFIG_DONE, 300, 3, 0);
+    at_push(buf, TAG_NONE, CFG_TIMEOUT_MS, 3, 0);
+    at_push("AT+VIDPID=" WIRELESS_VIDPID, TAG_NONE, CFG_TIMEOUT_MS, 3, 0);
+    at_push("AT+EVENT=00FF", TAG_NONE, CFG_TIMEOUT_MS, 3, 0);
+    at_push("AT+AUTOEVENT=ENABLE", TAG_NONE, 20, 1, 0); // the module never answers this one
+    at_push("AT+MODULETYPE=09", TAG_CONFIG_DONE, CFG_TIMEOUT_MS, 3, 0);
 }
 
 static void boot_task(void) {
@@ -646,9 +690,23 @@ static void boot_task(void) {
 /* Link control                                                            */
 /* ======================================================================= */
 
+static uint8_t mode_family(wl_mode_t mode) {
+    return mode == WL_MODE_2G4 ? FAMILY_2G4 : mode_is_wireless(mode) ? FAMILY_BT : FAMILY_UNKNOWN;
+}
+
 static void module_connect(bool pair) {
     char buf[40];
     uint8_t slot = mode_slot(active);
+
+    bool pending = radio_family != FAMILY_UNKNOWN && mode_family(active) != radio_family;
+    if (!pending || !switch_pending) {
+        // A new switch (or none): forget the old one. A connect repeated during the
+        // same switch keeps what is known (+OTA:02 already seen).
+        switch_started  = false;
+        switch_check_at = 0;
+    }
+    switch_pending = pending;
+    if (pending) wl_log("wl: radio firmware switch due\n");
 
     at_clear();
     if (power_dirty) push_power_config();
@@ -838,6 +896,22 @@ static void handle_event(uint32_t ev) {
     switch (ev) {
         case 0x04: // connected
             if (!mode_is_wireless(active)) break;
+            if (!module_ready) {
+                // After a restart the radio reconnects by itself while we are still
+                // configuring it; the config's own AT+CONN=3 then redoes the link.
+                // Key frames sent in between were lost (firstkeytest --sleep --burst:
+                // 27/30 and 0/30 arrived). Wait for the connect after the config.
+                break;
+            }
+            if (switch_pending) {
+                // The old firmware's link (the switch comes with the restart): not ours.
+                if (!switch_started && !switch_check_at) {
+                    switch_check_at = timer_read32() + SWITCH_WAIT_MS;
+                    if (!switch_check_at) switch_check_at = 1;
+                }
+                break;
+            }
+            radio_family  = mode_family(active);
             link          = WL_LINK_CONNECTED;
             link_verify   = false;
             conn_attempts = 0;
@@ -901,6 +975,11 @@ void wl_on_line(char *line) {
     }
     if (strstr(line, "System is up")) {
         image_switch_at = 0;
+        if (switch_started) {
+            radio_family   = mode_family(active);
+            switch_pending = switch_started = false;
+            wl_log("wl: radio now runs its %s firmware\n", radio_family == FAMILY_2G4 ? "2.4G" : "Bluetooth");
+        }
         module_restarted();
         return;
     }
@@ -913,6 +992,8 @@ void wl_on_line(char *line) {
         // It may have reported "connected" (event 4) from its old firmware just before:
         // hold key frames until the real link is up.
         wl_log("wl: radio switching firmware, restart in 2 s\n");
+        switch_started  = true;
+        switch_check_at = 0;
         if (link == WL_LINK_CONNECTED) link = WL_LINK_RECONNECTING;
         link_deadline   = timer_read32() + CONNECT_TIMEOUT_MS;
         image_switch_at = timer_read32() + 2000;
@@ -1020,6 +1101,7 @@ void wl_select_mode(wl_mode_t mode) {
     force_sleep = false;
     revive_if_failed();
     if (mode_is_wireless(mode)) cfg.last_wireless = mode;
+    switch_resets = 0;
     bool same     = cfg.preferred == mode;
     cfg.preferred = mode;
     cfg_save();
@@ -1039,6 +1121,7 @@ void wl_pair(wl_mode_t mode) {
     force_sleep       = false;
     revive_if_failed();
     if (!module_ready) pair_pending = true; // runs once the module is up
+    switch_resets = 0;
     cfg.preferred     = mode;
     cfg.last_wireless = mode;
     cfg_save();
@@ -1152,6 +1235,7 @@ static uint32_t tap_next;
 
 static uint32_t park_at;     // diag 0x1B: park the radio then (as after 60 s idle)
 static uint8_t  tap_on_wake; // diag 0x1B arg[4]: 1 tap at the self test's self-wake, 2 at the idle-timeout wake
+static uint16_t tap_count;   // diag 0x1B arg[5]: taps per round (0 = 1)
 
 static void tap_task(void) {
     if (park_at && timer_expired32(timer_read32(), park_at)) {
@@ -1499,13 +1583,16 @@ static void diag(uint8_t *d, uint8_t length) {
         case 0x1B: // first key after a link drop: park the radio in 300 ms (reply goes out
                    // first), then tap arg[2..3] once, arg[0..1] ms after that; with arg[4] = 1
                    // at the self test's self-wake from deep sleep instead (run 0F first); with
-                   // arg[4] = 2 no park: tap at the wake 60 s idle (link up, radio dozing)
+                   // arg[4] = 2 no park: tap at the wake 60 s idle (link up, radio dozing);
+                   // arg[5] taps instead of one (a burst, as typing through the reconnect),
+                   // arg[6] ms per press/release (0 = 40)
             park_at = arg[4] == 2 ? 0 : timer_read32() + 300; // 2: link stays up
             if (arg[4] != 2 && !park_at) park_at = 1;
             tap_kc      = arg[2] | arg[3] << 8;
             tap_on_wake = arg[4];
-            tap_left    = !tap_on_wake;
-            tap_gap     = 40;
+            tap_count   = arg[5] ? arg[5] : 1;
+            tap_left    = tap_on_wake ? 0 : tap_count;
+            tap_gap     = arg[6] ? arg[6] : 40;
             tap_down    = false;
             tap_next    = park_at + (arg[0] | arg[1] << 8);
             break;
@@ -1584,6 +1671,7 @@ void bluetooth_init(void) {
     wl_log("wl: at boot vbus %d, charging %d\n", vbus, charging);
 
     cfg_load();
+    radio_family = mode_family((wl_mode_t)cfg.last_wireless); // it keeps the firmware it last ran
     active = WL_MODE_USB;
     link   = WL_LINK_BOOTING;
     apply_mode(true); // picks the host; the module follows once it is ready
@@ -1613,6 +1701,24 @@ void bluetooth_task(void) {
         image_switch_at = 0;
         boot_failures   = 0;
         module_reboot(true);
+    }
+    if (switch_check_at && timer_expired32(timer_read32(), switch_check_at)) {
+        switch_check_at = 0;
+        if (switch_pending && !switch_started) {
+            if (switch_resets < SWITCH_RESETS) {
+                switch_resets++;
+                wl_log("wl: radio kept its old firmware, resetting it (%d)\n", switch_resets);
+                switch_started = true; // the reset switches it
+                boot_failures  = 0;
+                module_reboot(true);
+            } else {
+                // Don't loop: take the link as it is (logged; the next mode change tries again).
+                wl_log("wl: radio did not switch firmware, giving up\n");
+                radio_family   = mode_family(active);
+                switch_pending = false;
+                if (module_ready) module_connect(false);
+            }
+        }
     }
     power_task();
     boot_task();
@@ -1782,7 +1888,7 @@ void wl_after_wake(bool timed_out) {
 #ifdef WIRELESS_DIAG
         if (tap_on_wake) { // a real key instead: its frame wakes the radio
             tap_on_wake = 0;
-            tap_left    = 1;
+            tap_left    = tap_count;
             tap_next    = timer_read32();
             return;
         }
@@ -1794,7 +1900,7 @@ void wl_after_wake(bool timed_out) {
     if (tap_on_wake == 2 && timed_out && link == WL_LINK_CONNECTED) {
         wl_log("diag: tap at this wake, as a key press would\n");
         tap_on_wake = 0;
-        tap_left    = 1;
+        tap_left    = tap_count;
         tap_next    = timer_read32();
         timed_out   = false; // a key woke us: no park
     }
