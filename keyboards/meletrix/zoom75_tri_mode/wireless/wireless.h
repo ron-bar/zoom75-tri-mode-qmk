@@ -40,6 +40,7 @@ enum zoom75_keycodes {
     WL_OFF,           // radio off + MCU deep sleep now; any key wakes
     WL_PAIR,          // pair the current wireless slot now
     WL_OTA,           // radio firmware update mode (stock: Fn+Right Shift+U); press again to leave
+    WL_BATL,          // battery level on F1-F12 for 3 s, also with RGB off (zoom75_tri_mode.c)
 };
 
 /* Status for the keymap, the raw-HID battery query and debugging. */
@@ -55,6 +56,8 @@ uint16_t  wl_battery_mv(void);      // 0 = unknown
 void wl_select_mode(wl_mode_t mode);
 void wl_pair(wl_mode_t mode);
 void wl_power_off(void);
+uint8_t wl_keymap_rev(void); // stored keymap fix level (see keymap_migrate())
+void    wl_set_keymap_rev(uint8_t rev, uint8_t keys_fixed);
 void wl_ota_toggle(void); // radio firmware update mode on/off (WL_OTA)
 
 bool wl_process_record(uint16_t keycode, keyrecord_t *record);

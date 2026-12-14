@@ -37,7 +37,7 @@ F13 / Print Screen (on the knob module) and the knob have no LED.
 | Define | Default | |
 |---|---|---|
 | `ZOOM75_RGB_BATTERY_DIV` | 3 | divide all colours by this on battery (as stock) |
-| `ZOOM75_RGB_WB_R` / `_G` / `_B` | 255 | per-colour scale (white balance). On many boards white looks a little purple because the green LEDs are weaker; e.g. 180 / 255 / 190 makes it neutral |
+| `ZOOM75_RGB_WB_R` / `_G` / `_B` | 255 | per-colour scale (white balance), for when switch housings or keycaps tint the light. E.g. 180 / 255 / 190 gives a neutral white under light-purple housings |
 
 ## Power
 - The rail is on only while something is lit. An all-black frame (RGB off, host asleep, `RGB_MATRIX_SLEEP`) stops the timer,
@@ -48,5 +48,5 @@ F13 / Print Screen (on the knob module) and the knob have no LED.
 Drawn on top of the effect while RGB is on (`zoom75_tri_mode.c`):
 - Caps Lock on: Caps Lock key white.
 - Pairing: the mode key (Z/X/C = BT1-3 green/blue/yellow, V = 2.4G white) blinks fast; reconnecting: slowly.
-- Holding Fn: battery on F1-F10 (10 % per key; green, yellow below 50 %, red below 20 %; pulses while charging) and the active mode key.
+- Holding Fn, or 3 s after Fn+Enter (also with RGB off): battery on F1-F12 (~8 % per key; green, yellow below 50 %, red below 20 %; pulses while charging) and the active mode key.
 - On battery below 15 %: Esc blinks red, also while RGB is off.

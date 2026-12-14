@@ -32,6 +32,8 @@ static bool     usb_stopped;
 static uint32_t sleeps;
 static uint32_t last_slept_ms; // ERTC-counted time of the last sleep (0 without a timeout)
 static uint32_t wake_why;      // why the last sleep ended: LPM_WAKE_* | EXINT_INTSTS bits << 8
+static uint32_t key_woke_at;   // a key woke us: stay up until the matrix has seen it (debounce)
+static bool     key_woke;
 
 /* --------------------------------------------------------------- GPIO */
 
@@ -254,7 +256,9 @@ static void lpm_enter(uint32_t timeout_ms) {
     wait_us(30);
     if (any_column_low()) {
         // A key went down while we were getting ready: don't sleep.
-        wake_why = LPM_WAKE_COLUMN;
+        wake_why    = LPM_WAKE_COLUMN;
+        key_woke    = true;
+        key_woke_at = timer_read32();
         gpio_restore();
         wl_after_wake(false);
         return;
@@ -356,6 +360,10 @@ static void lpm_enter(uint32_t timeout_ms) {
     // Every pin exactly as before (rows unselected, UART TX parked high).
     gpio_restore();
 
+    if (!timed_out) {
+        key_woke    = true;
+        key_woke_at = timer_read32();
+    }
     wl_after_wake(timed_out);
 }
 
@@ -378,6 +386,13 @@ uint32_t lpm_last_sleep_ms(void) {
 }
 
 void lpm_task(void) {
+    // Woken by a key: its press reaches the debounced matrix a few ms later, and
+    // until then the matrix still looks idle. Give it time instead of trying to
+    // sleep again (and bouncing straight back) in a loop.
+    if (key_woke) {
+        if (timer_elapsed32(key_woke_at) < 50) return;
+        key_woke = false;
+    }
     if (!wl_can_sleep()) return;
     if (!wl_force_sleep() && last_input_activity_elapsed() < WIRELESS_LPM_TIMEOUT_MS) return;
     if (!matrix_idle()) return; // a held key gives no edge to wake on

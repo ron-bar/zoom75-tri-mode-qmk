@@ -24,6 +24,7 @@ It needs radio firmware **V2.0.3** to pair with the current 2.4G dongle.
 | `WL_OFF` | radio off and sleep now; any key wakes and reconnects | |
 | `WL_PAIR` | pair the current slot | |
 | `WL_OTA` | radio firmware update mode (for Meletrix's phone app); again to leave | |
+| `WL_BATL` | battery level on F1-F12 for 3 s, also with RGB off (Fn+Enter) | |
 
 They are the keyboard's custom keycodes (`QK_KB_0` onwards), in this order, so VIA lists them under "Custom".
 QMK's `QK_BLUETOOTH_PROFILE1..3`, `QK_OUTPUT_USB`, `QK_OUTPUT_2P4GHZ`, `QK_OUTPUT_BLUETOOTH` and `QK_BLUETOOTH_UNPAIR` also work.

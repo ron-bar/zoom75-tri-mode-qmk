@@ -48,6 +48,9 @@ QMK + VIA for the Meletrix Zoom75 wireless PCB, with no loss of stock features.
 **VIA:** load the .json once (Settings → Show Design tab, then Design → Load draft definition). The wireless keys are under Custom.
 To use VIA over the 2.4G dongle, also load `zoom75_tri_mode_via_dongle.json` and authorize "USB KEYBOARD" (the dongle). If the keyboard is asleep, press a key first.
 
+**Updating** keeps your VIA keymap, macros, lighting and connection settings (from v1.1.0 on; plain QMK erases them whenever the new firmware was built on another day).
+To start fresh, hold Esc while plugging in: this erases all settings and enters the bootloader (unplug and replug to leave it).
+
 **Back to stock:** flash Meletrix's stock firmware (`stock_kb_WQ206A1UBTG2_…`) the same way.
 
 ## Keys
@@ -64,11 +67,12 @@ Stock layout and Fn combos. \* = not on stock.
 | Left Win | Win lock | → / ← | speed ± |
 | F1 / F2 | monitor brightness | F7–F12 | media, volume |
 | Esc\* | bootloader | B\* | type battery + radio version |
+| Enter\* | battery on the LEDs (3 s) | | |
 | R Shift+R | factory reset | R Shift+U | radio update mode |
 
-**LEDs:** holding Fn shows the battery on F1–F10 (10 % per key; green, yellow < 50 %, red < 20 %; pulses while charging) and lights the current mode key.
+**LEDs:** holding Fn (or Fn+Enter, which also works with RGB off) shows the battery on F1–F12 (~8 % per key; green, yellow < 50 %, red < 20 %; pulses while charging) and lights the current mode key.
 While pairing, the mode key blinks fast (BT1 green, BT2 blue, BT3 yellow, 2.4G white); a slow blink means it's reconnecting.
-Caps Lock lights white, and Esc blinks red below 15 % battery.
+Caps Lock lights white, and Esc blinks red below 15 % battery (on battery, also with RGB off).
 
 ## Radio update
 

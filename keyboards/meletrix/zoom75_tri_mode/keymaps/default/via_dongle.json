@@ -53,6 +53,11 @@
             "name": "Radio update",
             "title": "Radio firmware update mode (press again to leave)",
             "shortName": "OTA"
+        },
+        {
+            "name": "Battery level",
+            "title": "Battery level on F1-F12 for 3 s (works with RGB off)",
+            "shortName": "BatLvl"
         }
     ],
     "matrix": {

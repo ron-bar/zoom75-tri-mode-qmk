@@ -21,6 +21,7 @@ enum layers {
  *   Fn+Space       USB (wired)
  *   Fn+Caps Lock   off (radio off, deep sleep; any key wakes)
  *   Fn+\           RGB on/off            Fn+]          next effect
+ *   Fn+Enter *     battery on F1-F12 for 3 s (also with RGB off)
  *   Fn+P / ;       hue + / -             Fn+[ / '      saturation + / -
  *   Fn+Up / Down   brightness + / -      Fn+Right/Left speed + / -
  *   Fn+Q / W       Windows / Mac mode (Mac swaps Alt and Cmd)
@@ -31,7 +32,7 @@ enum layers {
  *   Fn+Esc *       bootloader (for flashing)
  *   Fn+B *         type the connection, battery and radio version, e.g. "2.4G 87% 3.98V radio V2.0.3"
  *   Fn+knob *      RGB brightness
- * Holding Fn shows the battery on F1-F10 and the active mode key.
+ * Holding Fn shows the battery on F1-F12 and the active mode key.
  */
 
 const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
@@ -47,7 +48,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         QK_BOOT, KC_BRID, KC_BRIU, _______, _______, _______, _______, KC_MPRV, KC_MPLY, KC_MNXT, KC_MUTE, KC_VOLD, KC_VOLU, _______, _______,
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
         _______, AG_NORM, AG_SWAP, _______, _______, _______, _______, _______, _______, _______, RM_HUEU, RM_SATU, RM_NEXT, RM_TOGG,          _______,
-        WL_OFF,  _______, _______, _______, _______, _______, _______, _______, _______, _______, RM_HUED, RM_SATD, _______,                   _______,
+        WL_OFF,  _______, _______, _______, _______, _______, _______, _______, _______, _______, RM_HUED, RM_SATD, WL_BATL,                   _______,
         _______, _______, WL_BT1,  WL_BT2,  WL_BT3,  WL_2G4,  WL_BATT, _______, _______, _______, _______, _______, MO(_FN2), RM_VALU,
         _______, GU_TOGG, _______,          WL_USB,           WL_USB,           WL_USB,           _______, _______, RM_SPDD, RM_VALD, RM_SPDU
     ),

@@ -34,6 +34,7 @@ static __attribute__((section(".ram0"))) char     log_ring[LOG_RING];
 static __attribute__((section(".ram0"))) uint16_t log_head, log_tail; // write / read positions
 static __attribute__((section(".ram0"))) uint32_t log_magic;
 static bool     park_disconnected; // module_park() for idle / WL_OFF: the next key reconnects
+static uint32_t park_settle_until; // after AT+DEEPSLEEP's OK, until the radio is in standby (0 = not waiting)
 static bool     diag_hold;          // diagnostics: the PC drives the module, the driver stands still
 static bool     ota_mode;           // radio in its BLE firmware-update mode: the driver stands still
 static uint32_t ota_since;
@@ -94,7 +95,7 @@ typedef union {
     struct {
         uint8_t preferred;     // wl_mode_t the user picked
         uint8_t last_wireless; // last BT/2.4G mode, used when USB is picked but unplugged
-        uint8_t reserved;
+        uint8_t keymap_rev;    // keymap fixes applied to VIA's stored keymap (zoom75_tri_mode.c)
         uint8_t magic;
     };
 } wl_config_t;
@@ -116,6 +117,16 @@ static void cfg_load(void) {
 
 static void cfg_save(void) {
     eeconfig_update_kb(cfg.raw);
+}
+
+uint8_t wl_keymap_rev(void) {
+    return cfg.keymap_rev;
+}
+
+void wl_set_keymap_rev(uint8_t rev, uint8_t keys_fixed) {
+    wl_log("keymap: rev %d -> %d, %d key(s) fixed\n", cfg.keymap_rev, rev, keys_fixed);
+    cfg.keymap_rev = rev;
+    cfg_save();
 }
 
 /* ======================================================================= */
@@ -676,6 +687,16 @@ static void module_park(void) {
     link_verify = false;
 }
 
+/* The radio is down after a park (standby event, or 1.5 s without one). Keys
+ * that came in meanwhile reconnect now instead of aging out of the queue. */
+static void park_settled(void) {
+    park_settle_until = 0;
+    if (!force_sleep && (hidq_count || hid_resync)) {
+        wl_log("wl: key during park, reconnecting\n");
+        kick_link();
+    }
+}
+
 static void kick_link(void) {
     // A key press while disconnected: try to get the host back.
     if (link == WL_LINK_DISCONNECTED && module_ready && mode_is_wireless(active)) {
@@ -793,6 +814,12 @@ static void at_done(uint8_t tag, bool ok) {
             if (force_sleep || park_disconnected) {
                 // WL_OFF / idle: the next key press reconnects.
                 link = WL_LINK_DISCONNECTED;
+                // The radio goes into standby ~0.6 s after this OK (+EVENT:0080).
+                // A key pressed during the shut-down found the link off, which
+                // reconnects nothing; reconnect for it once the radio is down
+                // (park_settled()), since anything sooner is undone by the standby.
+                park_settle_until = timer_read32() + 1500;
+                if (!park_settle_until) park_settle_until = 1;
             }
             park_disconnected = false;
             break;
@@ -833,9 +860,11 @@ static void handle_event(uint32_t ev) {
         case 0x10: // connect / pair failed or timed out
             connect_failed();
             break;
+        case 0x40: // deep sleep: some parks end with this instead of 0x80
         case 0x80: // standby (seen after AT+DEEPSLEEP and after ~25 s idle unconfigured):
                    // the next byte we send restarts it
             module_dozing = true;
+            if (park_settle_until) park_settled();
             break;
         case 0x100: // module awake again
             module_dozing = false;
@@ -1121,16 +1150,30 @@ static uint8_t  tap_gap;
 static bool     tap_down;
 static uint32_t tap_next;
 
+static uint32_t park_at;     // diag 0x1B: park the radio then (as after 60 s idle)
+static uint8_t  tap_on_wake; // diag 0x1B arg[4]: 1 tap at the self test's self-wake, 2 at the idle-timeout wake
+
 static void tap_task(void) {
-    if (!tap_left || !timer_expired32(timer_read32(), tap_next)) return;
-    if (tap_down) {
-        unregister_code16(tap_kc);
-        tap_down = false;
-        tap_left--;
-    } else {
-        register_code16(tap_kc);
-        tap_down = true;
+    if (park_at && timer_expired32(timer_read32(), park_at)) {
+        park_at = 0;
+        wl_log("diag: parking the radio\n");
+        hidq_clear();
+        module_park();
+        park_disconnected = true;
     }
+    if (!tap_left || !timer_expired32(timer_read32(), tap_next)) return;
+    tap_down = !tap_down;
+    if (tap_down) last_matrix_activity_trigger(); // counts as typing, like a real key
+    if (tap_kc >= QK_KB_0 && tap_kc <= QK_KB_31) {
+        // Keyboard keycodes (WL_*) only exist in process_record_kb.
+        keyrecord_t rec = {.event = {.pressed = tap_down, .time = timer_read() | 1}};
+        process_record_kb(tap_kc, &rec);
+    } else if (tap_down) {
+        register_code16(tap_kc);
+    } else {
+        unregister_code16(tap_kc);
+    }
+    if (!tap_down) tap_left--;
     tap_next = timer_read32() + tap_gap;
 }
 #endif
@@ -1288,7 +1331,7 @@ static void fill_status(uint8_t *data, uint8_t length) {
  *  0E         RGB driver state (powered, frames, line IRQs)
  *  0F 1/0     idle-timeout self test on / abort (last wireless mode, host in range)
  *  14 peek, 15 ERTC timer, 16 select mode, 17 radio update mode,
- *  18 fake battery level for the LEDs, 19 pair, 1A tap a key n times (tests)
+ *  18 fake battery level for the LEDs, 19 pair, 1A tap a key n times, 1B park the radio + tap (tests)
  * Release builds keep 02 (log) and 0B (bootloader); the rest needs
  * WIRELESS_DIAG = yes (keymap rules.mk or qmk compile -e WIRELESS_DIAG=yes). */
 #define WL_VIA_CMD_DIAG 0xB8
@@ -1453,6 +1496,19 @@ static void diag(uint8_t *d, uint8_t length) {
             tap_down = false;
             tap_next = timer_read32();
             break;
+        case 0x1B: // first key after a link drop: park the radio in 300 ms (reply goes out
+                   // first), then tap arg[2..3] once, arg[0..1] ms after that; with arg[4] = 1
+                   // at the self test's self-wake from deep sleep instead (run 0F first); with
+                   // arg[4] = 2 no park: tap at the wake 60 s idle (link up, radio dozing)
+            park_at = arg[4] == 2 ? 0 : timer_read32() + 300; // 2: link stays up
+            if (arg[4] != 2 && !park_at) park_at = 1;
+            tap_kc      = arg[2] | arg[3] << 8;
+            tap_on_wake = arg[4];
+            tap_left    = !tap_on_wake;
+            tap_gap     = 40;
+            tap_down    = false;
+            tap_next    = park_at + (arg[0] | arg[1] << 8);
+            break;
         case 0x18: // LED battery view: arg[0] fake percent (0xFF = real), arg[1] 1 = look unplugged
             bat_fake_pct       = arg[0];
             bat_fake_unplugged = arg[1];
@@ -1552,6 +1608,7 @@ void bluetooth_task(void) {
         }
         return;
     }
+    if (park_settle_until && timer_expired32(timer_read32(), park_settle_until)) park_settled(); // no standby event
     if (image_switch_at && timer_expired32(timer_read32(), image_switch_at)) {
         image_switch_at = 0;
         boot_failures   = 0;
@@ -1672,7 +1729,10 @@ uint16_t wl_battery_mv(void) {
 
 bool wl_can_sleep(void) {
     if (!mode_is_wireless(active) || vbus) return false;
-    if (hold_key || at_busy || atq_count || hidq_count || hid_resync || link_verify) return false;
+    if (hold_key || at_busy || atq_count || link_verify || park_settle_until) return false;
+    // Frames waiting for the link keep us up, except with no host to send them to
+    // (not found / PC off): the next key reconnects and re-sends the key state.
+    if ((hidq_count || hid_resync) && link != WL_LINK_DISCONNECTED) return false;
     if (link == WL_LINK_BOOTING || link == WL_LINK_PAIRING || link == WL_LINK_RECONNECTING) return false;
     return true;
 }
@@ -1719,9 +1779,26 @@ void wl_after_wake(bool timed_out) {
         wl_log("selftest: self-wake, reconnecting as for a key press\n");
         selftest   = ST_RECONNECT;
         selftest_t = timer_read32();
+#ifdef WIRELESS_DIAG
+        if (tap_on_wake) { // a real key instead: its frame wakes the radio
+            tap_on_wake = 0;
+            tap_left    = 1;
+            tap_next    = timer_read32();
+            return;
+        }
+#endif
         kick_link();
         return;
     }
+#ifdef WIRELESS_DIAG
+    if (tap_on_wake == 2 && timed_out && link == WL_LINK_CONNECTED) {
+        wl_log("diag: tap at this wake, as a key press would\n");
+        tap_on_wake = 0;
+        tap_left    = 1;
+        tap_next    = timer_read32();
+        timed_out   = false; // a key woke us: no park
+    }
+#endif
     if (timed_out && link == WL_LINK_CONNECTED && mode_is_wireless(active)) {
         // A minute without keys: drop the link and park the radio, like stock
         // (0x08014BF4). The next key wakes it, which restarts it, and reconnects.
@@ -1738,8 +1815,13 @@ void wl_after_wake(bool timed_out) {
     }
     if (!module_ready || !mode_is_wireless(active)) return;
 
+    // A parked radio restarts when woken: leave it parked. The key press that woke
+    // us queues a reconnect, and at_task() wakes it through module_reboot(), which
+    // waits for "System is up" instead of talking into the restart (that cost three
+    // AT+KEYBOARD timeouts). A wake without a key then costs the radio nothing.
+    if (module_parked) return;
     // Events may have been missed while we slept (module idle, link drop), so
-    // always wake the module; it is harmless when it is already awake.
+    // wake the module; it is harmless when it is already awake.
     module_wake_now();
     if (link == WL_LINK_CONNECTED) {
         // Hold key frames until the module confirms the link is still up.
