@@ -13,6 +13,15 @@
 //
 // The column pins all sit on distinct EXINT lines (0,1,2,3,4,5,6,7,8,9,11,
 // 12,13,14,15) and encoder A (C10) takes line 10, so every key can wake us.
+//
+// The knob: only A can wake us (B, C11, would need line 11, a column's). The
+// encoder driver polls the pins from the main loop, which runs only after the
+// clocks are back (a few ms), so the edge that woke us, and in one direction
+// the B edge before it, used to arrive as one two-step jump, which the driver
+// drops; and with no step counted we slept again 50 ms later. So a turn after
+// the 10 s doze was lost detent after detent until one was slow enough. Now the
+// core samples A and B microseconds after the wake, the steps are replayed to
+// the driver in order, and an encoder wake keeps us up ENC_WAKE_HOLD_MS.
 #include <hal.h>
 #include "quantum.h"
 #include "usb_main.h"
@@ -25,7 +34,12 @@
 static const pin_t lpm_rows[] = MATRIX_ROW_PINS;
 static const pin_t lpm_cols[] = MATRIX_COL_PINS;
 #ifdef ENCODER_A_PINS
-static const pin_t lpm_enc[] = ENCODER_A_PINS;
+static const pin_t lpm_enc[]   = ENCODER_A_PINS;
+static const pin_t lpm_enc_b[] = ENCODER_B_PINS;
+// From drivers/encoder/encoder_quadrature.c (public, no header).
+extern void encoder_quadrature_handle_read(uint8_t index, uint8_t pin_a_state, uint8_t pin_b_state);
+// After a knob wake, stay up this long even if no detent was counted yet.
+#    define ENC_WAKE_HOLD_MS 1000
 #endif
 
 static bool     usb_stopped;
@@ -33,6 +47,7 @@ static uint32_t sleeps;
 static uint32_t last_slept_ms; // ERTC-counted time of the last sleep (0 without a timeout)
 static uint32_t wake_why;      // why the last sleep ended: LPM_WAKE_* | EXINT_INTSTS bits << 8
 static uint32_t key_woke_at;   // a key woke us: stay up until the matrix has seen it (debounce)
+static uint32_t key_woke_hold; // ms to stay up after that wake
 static bool     key_woke;
 
 /* --------------------------------------------------------------- GPIO */
@@ -67,6 +82,21 @@ static int8_t port_index(pin_t pin) {
         if (ports[i] == p) return i;
     }
     return -1;
+}
+
+/* One pin's configuration back from the snapshot (ODT is never changed in
+ * sleep, so a pulled-up input is pulled up again). */
+__attribute__((unused)) static void gpio_restore_pin(pin_t pin) {
+    int8_t i = port_index(pin);
+    if (i < 0) return;
+    uint32_t pad = PAL_PAD(pin);
+    if (pad < 8) {
+        uint32_t m      = 0xFU << (pad * 4);
+        ports[i]->CFGLR = (ports[i]->CFGLR & ~m) | (snap[i].cfglr & m);
+    } else {
+        uint32_t m      = 0xFU << ((pad - 8) * 4);
+        ports[i]->CFGHR = (ports[i]->CFGHR & ~m) | (snap[i].cfghr & m);
+    }
 }
 
 /* Everything analog (no Schmitt trigger, no leakage from floating inputs)
@@ -256,13 +286,24 @@ static void lpm_enter(uint32_t timeout_ms) {
     wait_us(30);
     if (any_column_low()) {
         // A key went down while we were getting ready: don't sleep.
-        wake_why    = LPM_WAKE_COLUMN;
-        key_woke    = true;
-        key_woke_at = timer_read32();
+        wake_why      = LPM_WAKE_COLUMN;
+        key_woke      = true;
+        key_woke_at   = timer_read32();
+        key_woke_hold = 50;
         gpio_restore();
         wl_after_wake(false);
         return;
     }
+
+#ifdef ENCODER_A_PINS
+    // Knob position as we go to sleep (B goes analog below, so read it now).
+    uint8_t enc_a0[ARRAY_SIZE(lpm_enc)], enc_b0[ARRAY_SIZE(lpm_enc)];
+    uint8_t enc_a1[ARRAY_SIZE(lpm_enc)], enc_b1[ARRAY_SIZE(lpm_enc)];
+    for (uint8_t e = 0; e < ARRAY_SIZE(lpm_enc); e++) {
+        enc_a0[e] = gpio_read_pin(lpm_enc[e]) ? 1 : 0;
+        enc_b0[e] = gpio_read_pin(lpm_enc_b[e]) ? 1 : 0;
+    }
+#endif
 
     // Everything else analog, except pins that must hold a level.
     static pin_t keep[ARRAY_SIZE(lpm_rows) + ARRAY_SIZE(lpm_cols) + 8];
@@ -347,6 +388,20 @@ static void lpm_enter(uint32_t timeout_ms) {
     SCB->SCR &= ~SCB_SCR_SLEEPDEEP_Msk;
     last_slept_ms = slept_ms;
 
+#ifdef ENCODER_A_PINS
+    // Knob position now, microseconds after the edge (still on HICK): B back to
+    // a pulled-up input, a few us for the pull-up, then read both.
+    for (uint8_t e = 0; e < ARRAY_SIZE(lpm_enc); e++) gpio_restore_pin(lpm_enc_b[e]);
+    for (volatile uint32_t i = 0; i < 40; i++) {
+    }
+    bool enc_woke = false;
+    for (uint8_t e = 0; e < ARRAY_SIZE(lpm_enc); e++) {
+        enc_a1[e] = gpio_read_pin(lpm_enc[e]) ? 1 : 0;
+        enc_b1[e] = gpio_read_pin(lpm_enc_b[e]) ? 1 : 0;
+        enc_woke |= enc_a1[e] != enc_a0[e] || enc_b1[e] != enc_b0[e];
+    }
+#endif
+
     if (timeout_ms) {
         EXINT->EVTEN &= ~ERTC_EXINT;
         EXINT->POLCFG1 &= ~ERTC_EXINT;
@@ -361,9 +416,21 @@ static void lpm_enter(uint32_t timeout_ms) {
     gpio_restore();
 
     if (!timed_out) {
-        key_woke    = true;
-        key_woke_at = timer_read32();
+        key_woke      = true;
+        key_woke_at   = timer_read32();
+        key_woke_hold = 50;
     }
+#ifdef ENCODER_A_PINS
+    // Replay the knob's steps in order: the driver's last state is the position
+    // we slept in, so the steps start there. Only A wakes us, within microseconds
+    // of its edge, so if B moved too it moved first.
+    for (uint8_t e = 0; e < ARRAY_SIZE(lpm_enc); e++) {
+        encoder_quadrature_handle_read(e, enc_a0[e], enc_b0[e]);
+        if (enc_a1[e] != enc_a0[e] && enc_b1[e] != enc_b0[e]) encoder_quadrature_handle_read(e, enc_a0[e], enc_b1[e]);
+        encoder_quadrature_handle_read(e, enc_a1[e], enc_b1[e]);
+    }
+    if (enc_woke && !timed_out) key_woke_hold = ENC_WAKE_HOLD_MS;
+#endif
     wl_after_wake(timed_out);
 }
 
@@ -390,7 +457,7 @@ void lpm_task(void) {
     // until then the matrix still looks idle. Give it time instead of trying to
     // sleep again (and bouncing straight back) in a loop.
     if (key_woke) {
-        if (timer_elapsed32(key_woke_at) < 50) return;
+        if (timer_elapsed32(key_woke_at) < key_woke_hold) return;
         key_woke = false;
     }
     if (!wl_can_sleep()) return;

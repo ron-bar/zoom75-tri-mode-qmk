@@ -61,6 +61,7 @@ The chosen mode is saved in EEPROM (the kb word).
 - **Wake:** any key (each column has its own EXINT line), the knob (encoder A), and the ERTC wakeup timer (LICK, a 1 s tick while the
   link is up) which counts the minute and then drops the link.
 - **After waking:** wake pulse, then `AT+CONN?`. Keys are held until it answers, since events may have been missed during sleep.
+- **Knob wake:** only encoder A has an EXINT line (B would need line 11, a column's), and the encoder driver polls only once the clocks are back, so the waking edge (and in one direction the B edge before it) looked like one two-step jump, which the driver drops. The core now samples A and B microseconds after the wake and replays the steps in order (if both moved, B moved first), and stays up 1 s after a knob wake.
 - `WIRELESS_LPM_TIMEOUT_MS` (10000) and `WIRELESS_LINK_IDLE_MS` (60000) in config.h set the two timeouts.
 
 ### Battery on the PC
